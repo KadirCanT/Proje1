@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="tr">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SQL Raporlama — Dashboard</title>
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+  
+  <style>
+    :root { --bg: #f6f7f9; --card: #ffffff; --accent: #0f766e; --sidebar: #0b1f13; }
+    html, body { height: 100%; margin: 0; }
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; background: var(--bg); color: #1e293b; }
+    
+    /* Sidebar */
+    .sidebar { width: 280px; position: fixed; top: 0; left: 0; bottom: 0; background: linear-gradient(180deg, #0b1f13 0%, #123826 100%); color: #fff; padding: 20px; overflow-y: auto; z-index: 1000; }
+    .brand { font-weight: 700; font-size: 1.2rem; margin-bottom: 20px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 10px; }
+    .nav-section .btn-cat { color: rgba(255,255,255,0.8); text-decoration: none; font-size: 0.9rem; transition: 0.2s; }
+    .nav-section .btn-cat:hover { color: #fff; background: rgba(255,255,255,0.05); }
+    
+    /* Main Content */
+    .main { margin-left: 280px; padding: 30px; }
+    .card-ghost { background: var(--card); border-radius: 12px; padding: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); margin-bottom: 20px; }
+    
+    /* SQL Editor */
+    .sql-editor { font-family: 'Fira Code', monospace; background: #1e293b; color: #f8fafc; border-radius: 8px; padding: 15px; min-height: 80px; white-space: pre-wrap; outline: none; }
+    .sql-editor.editing { border: 2px solid var(--accent); }
+    
+    /* Tables & Charts */
+    .result-wrapper { overflow-x: auto; border-radius: 8px; }
+    .result-table { font-size: 0.9rem; }
+    .chart-wrap { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; min-height: 450px; }
+
+    /* Dynamic Selector Style */
+    .type-selector-card { display: flex; align-items: center; gap: 8px; background: #f1f5f9; padding: 4px 10px; border-radius: 6px; border: 1px solid #e2e8f0; }
+
+    @media (max-width: 992px) {
+      .sidebar { position: relative; width: 100%; height: auto; }
+      .main { margin-left: 0; padding: 15px; }
+    }
+  </style>
+
+  <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+</head>
+
+<body>
+  <div class="sidebar">
+    <div class="brand">📊 SQL Dashboard</div>
+    
+    <div class="nav-section">
+      {% for cat, subs in category_tree.items() %}
+      <div class="mb-2">
+        <button class="btn btn-sm w-100 text-start d-flex justify-content-between align-items-center btn-cat" 
+                data-bs-toggle="collapse" data-bs-target="#cat{{ loop.index }}">
+          <span>{{ cat }}</span>
+          <small style="opacity: 0.5;">{{ subs|length }}</small>
+        </button>
+        <div class="collapse {% if current_report and current_report.category == cat %}show{% endif %}" id="cat{{ loop.index }}">
+          <div class="ps-3 mt-1 border-start border-secondary ms-2">
+            {% for sub, reps in subs.items() %}
+              <div class="small text-white-50 mt-2" style="font-size: 0.75rem; text-transform: uppercase;">{{ sub }}</div>
+              <ul class="list-unstyled">
+                {% for r in reps %}
+                <li class="py-1">
+                  <a href="{{ url_for('show_report', report_id=r.id) }}" 
+                     class="text-decoration-none small {% if current_report and r.id == current_report.id %}text-white fw-bold{% else %}text-white-50{% endif %}">
+                    • {{ r.name }}
+                  </a>
+                </li>
+                {% endfor %}
+              </ul>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <hr class="text-white-50">
+    <a href="{{ url_for('admin') }}" class="btn btn-sm w-100 btn-outline-light">⚙️ Admin Paneli</a>
+  </div>
+
+  <div class="main">
+    {% if current_report %}
+    <div class="d-flex justify-content-between align-items-center mb-4">
+      <div>
+        <h2 class="m-0 fw-bold">{{ current_report.name }}</h2>
+        <small class="text-muted">{{ current_report.category }} / {{ current_report.sub_category }}</small>
+      </div>
+
+      <form id="filterForm" method="GET" class="d-flex align-items-center gap-2 flex-wrap">
+        {% if has_kurum %}
+        <select name="kurum_kodu" class="form-select form-select-sm" style="width: auto;">
+          <option value="">-- Kurum Seç --</option>
+          {% for k in kurumlar %}
+          <option value="{{ k.kurum_kodu }}" {% if kurum_kodu == k.kurum_kodu %}selected{% endif %}>{{ k.kurum_adi }}</option>
+          {% endfor %}
+        </select>
+        {% endif %}
+
+        {% if has_range %}
+          <input id="startDate" name="start_date" class="form-control form-control-sm" style="width:110px">
+          <input id="endDate" name="end_date" class="form-control form-control-sm" style="width:110px">
+        {% elif has_single %}
+          <input id="singleDate" name="date" class="form-control form-control-sm" style="width:110px">
+        {% endif %}
+
+        <div id="dynamic-selectors" class="d-flex gap-2 align-items-center"></div>
+
+        <button type="submit" class="btn btn-sm btn-success px-3">Uygula</button>
+        <button type="button" id="downloadCsv" class="btn btn-sm btn-outline-secondary">CSV</button>
+      </form>
+    </div>
+
+    <div class="row g-4">
+      <div class="col-12">
+        <div class="card-ghost">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <h6 class="m-0 text-muted">SQL Sorgusu</h6>
+            <div>
+              <button id="editBtn" class="btn btn-sm btn-outline-primary" onclick="enableEdit()">Düzenle</button>
+              <button id="saveBtn" class="btn btn-sm btn-success" style="display:none" onclick="saveChanges()">Kaydet</button>
+            </div>
+          </div>
+          <div class="sql-editor" id="sqlBox" contenteditable="false">{{ query }}</div>
+          
+          <div class="chart-wrap mt-4 p-3">
+            <div id="chartArea">{{ chart|safe }}</div>
+          </div>
+        </div>
+      </div>
+
+      {% if table %}
+      <div class="col-12">
+        <div class="card-ghost">
+          <h5 class="mb-3">🔍 Veri Detayları</h5>
+          <div class="result-wrapper">
+            {{ table|safe }}
+          </div>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+
+    {% else %}
+    <div class="d-flex flex-column align-items-center justify-content-center" style="min-height: 60vh;">
+      <div class="display-1 text-muted opacity-25 mb-4">📊</div>
+      <h3 class="text-muted">Hoş Geldiniz</h3>
+      <p class="text-muted">Lütfen sol menüden bir rapor seçerek başlayın.</p>
+    </div>
+    {% endif %}
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+
+  <script>
+    // Tarih Ayarları
+    (function(){
+      const flatCfg = { dateFormat: 'Y-m-d' };
+      if(document.getElementById('startDate')) flatpickr("#startDate", { ...flatCfg, defaultDate: "{{ start_date }}" });
+      if(document.getElementById('endDate')) flatpickr("#endDate", { ...flatCfg, defaultDate: "{{ end_date }}" });
+      if(document.getElementById('singleDate')) flatpickr("#singleDate", { ...flatCfg, defaultDate: "{{ date }}" });
+
+      // CSV İndir
+      document.getElementById('downloadCsv')?.addEventListener('click', () => {
+        const params = new URLSearchParams(new FormData(document.getElementById('filterForm'))).toString();
+        window.location = window.location.pathname + '?' + params + '&export=csv';
+      });
+    })();
+
+    // SQL Düzenleme
+    function enableEdit(){
+      const box = document.getElementById('sqlBox');
+      box.contentEditable = true; box.classList.add('editing'); box.focus();
+      document.getElementById('editBtn').style.display='none';
+      document.getElementById('saveBtn').style.display='inline-block';
+    }
+
+    function saveChanges(){
+      const sql = document.getElementById('sqlBox').innerText.trim();
+      const form = document.createElement('form'); form.method='POST';
+      const q = document.createElement('input'); q.name='query'; q.value=sql;
+      form.appendChild(q); document.body.appendChild(form); form.submit();
+    }
+
+    // DINAMIK KOLON SEÇİCİ (Line/Bar)
+    document.addEventListener("DOMContentLoaded", function() {
+      const table = document.querySelector(".result-table");
+      const container = document.getElementById("dynamic-selectors");
+      const urlParams = new URLSearchParams(window.location.search);
+
+      if (table && container) {
+        // İlk kolon X ekseni kabul edilir, diğerleri (Y ekseni) için seçim sunulur
+        const headers = Array.from(table.querySelectorAll("th")).slice(1);
+        
+        headers.forEach(th => {
+          const colName = th.innerText.trim();
+          const currentType = urlParams.get('type_' + colName) || 'line';
+          
+          const wrapper = document.createElement("div");
+          wrapper.className = "type-selector-card";
+          wrapper.innerHTML = `
+            <span style="font-size:10px; font-weight:700; color:#475569">${colName}</span>
+            <select name="type_${colName}" class="form-select form-select-sm border-0 p-0" style="font-size:10px; width:55px; background:transparent; cursor:pointer">
+              <option value="line" ${currentType === 'line' ? 'selected' : ''}>Line</option>
+              <option value="bar" ${currentType === 'bar' ? 'selected' : ''}>Bar</option>
+            </select>
+          `;
+          container.appendChild(wrapper);
+        });
+      }
+    });
+  </script>
+</body>
+</html>
